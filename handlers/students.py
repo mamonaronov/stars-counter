@@ -16,6 +16,7 @@ from handlers.common import load_periods, period_header, require_level, respond,
 from keyboards.main import back_kb, btn, confirm_kb, fit_page, nav_row, pager_row
 from services.audit import audit
 from services.periods import OPEN_KEY, find_period, period_button_label, period_of_event
+from services.stats import STATUS_EXCUSED, compute_student_stats
 from services.roles import LEVEL_ADMIN, LEVEL_ASSIGNING_MARKER, LEVEL_MARKER, Actor, role_title
 
 PROTECTED_STUDENT = "Нельзя менять студента с такой же или более высокой ролью."
@@ -182,6 +183,23 @@ async def student_card(cb: CallbackQuery, state: FSMContext, repo: Repo, config:
     await show_student_card(cb, repo, config, int(cb.data.split(":", 1)[1]), actor=actor)
 
 
+_EXCUSE_BUTTON = {"sick": ("🤒 ", "больничный"), "leave": ("📝 ", "отпрос")}
+_BUTTON_LIMIT = 64
+
+
+def _event_button_label(event, mark: str, note: str = "") -> str:
+    kind = "" if event.is_mandatory else " (св.)"
+    time = f" {event.start_time}" if event.start_time else ""
+    base = f"{mark}{event.day.strftime('%d.%m')}{time} {event.title}{kind}"
+    if not note:
+        return base
+    suffix = f" · {note}"
+    if len(base) + len(suffix) <= _BUTTON_LIMIT:
+        return base + suffix
+    room = _BUTTON_LIMIT - len(suffix)
+    return f"{base[: room - 1].rstrip()}…{suffix}"
+
+
 async def show_student_events(
     cb: CallbackQuery,
     repo: Repo,
@@ -200,12 +218,19 @@ async def show_student_events(
     present = await repo.attendance_of_student(student.id)
     events = list(period.events)
     eligible = [event for event in events if student.counts_on(event.day)]
+    excuses = await repo.list_excuses(active_only=True, student_id=student.id)
+    rows = {row.event.id: row for row in compute_student_stats(student, events, present, excuses).rows}
     present_n = sum(1 for event in eligible if event.id in present)
+    excused_n = sum(1 for row in rows.values() if row.status == STATUS_EXCUSED)
     text = (
         f"✅ <b>Занятия</b>\n{esc(student.full_name)}\n{period_header(period)}\n\n"
         f"Отмечено: <b>{present_n}</b> из {len(eligible)}\n"
-        "Нажмите на занятие, чтобы поставить или снять отметку."
     )
+    if excused_n:
+        text += f"По больничному или отпросу уже засчитано: <b>{excused_n}</b>\n"
+    text += "Нажмите на занятие, чтобы поставить или снять отметку."
+    if excused_n:
+        text += "\n🤒 — занятие уже засчитано по больничному, 📝 — по отпросу. Отдельно отмечать его не нужно."
     if len(events) != len(eligible):
         text += "\n\nКнопка с «·» — студент в эту дату не учитывается."
     if not events:
@@ -213,15 +238,18 @@ async def show_student_events(
     b = InlineKeyboardBuilder()
     page, pages, size = fit_page(len(events), page, reserved=3)
     for event in events[page * size : (page + 1) * size]:
+        note = ""
         if event.id in present:
             mark = "✅ "
         elif not student.counts_on(event.day):
             mark = "· "
         else:
-            mark = "❌ "
-        kind = "" if event.is_mandatory else " (св.)"
-        time = f" {event.start_time}" if event.start_time else ""
-        label = f"{mark}{event.day.strftime('%d.%m')}{time} {event.title}{kind}"
+            row = rows.get(event.id)
+            if row is not None and row.status == STATUS_EXCUSED and row.excuse is not None:
+                mark, note = _EXCUSE_BUTTON.get(row.excuse.kind, ("🩺 ", row.excuse.kind))
+            else:
+                mark = "❌ "
+        label = _event_button_label(event, mark, note)
         b.row(btn(label, f"satt:{student.id}:{event.id}:{page}"))
     if pages > 1:
         b.row(*pager_row(f"stap:{student.id}:{period.key}", page, pages))

@@ -790,6 +790,45 @@ async def test_student_card_toggles_attendance_by_event(h: Harness):
     assert "Семинар" not in h.last_text()
 
 
+async def test_student_events_show_sick_leave_and_leave_as_already_counted(h: Harness):
+    student = await h.repo.create_student("Рыжов Максим", 2023, "2026-09-01", SUPER)
+    marker = await h.repo.create_student("Отмечающий Марк", 2023, "2026-09-01", SUPER)
+    await h.repo.bind_telegram(marker.id, MARKER)
+    await h.repo.set_role(marker.id, "assigning_marker")
+    await h.repo.create_event("Хеврута", "mandatory", "2026-11-06", "19:00", None, SUPER)
+    await h.repo.create_event("Танах", "mandatory", "2026-11-09", "19:00", None, SUPER)
+    await h.repo.create_event("Молитва", "free", "2026-11-06", "20:00", None, SUPER)
+    await h.repo.create_event("Кружок", "free", "2026-11-09", "20:00", None, SUPER)
+    attended = await h.repo.create_event("Галаха", "mandatory", "2026-11-06", "18:00", None, SUPER)
+    await h.repo.create_event("Талмуд", "mandatory", "2026-11-11", "19:00", None, SUPER)
+    await h.repo.set_presence(attended.id, student.id, True, MARKER)
+    await h.repo.create_excuse(student.id, "sick", "2026-11-06", "2026-11-06", None, SUPER)
+    await h.repo.create_excuse(student.id, "leave", "2026-11-09", "2026-11-09", None, SUPER)
+
+    await h.text(MARKER, "/start")
+    await h.click(MARKER, "s:stu")
+    await h.press(MARKER, "Список")
+    await h.press(MARKER, "Рыжов")
+    await h.press(MARKER, "Занятия")
+
+    labels = list(h.buttons())
+    assert any(label.startswith("🤒") and "Хеврута" in label and label.endswith("больничный") for label in labels)
+    assert any(label.startswith("📝") and "Танах" in label and label.endswith("отпрос") for label in labels)
+    assert any(label.startswith("🤒") and "Молитва" in label and "больничный" in label for label in labels)
+    assert any(label.startswith("❌") and "Кружок" in label and "отпрос" not in label for label in labels)
+    assert any(label.startswith("❌") and "Талмуд" in label for label in labels)
+    assert any(label.startswith("✅") and "Галаха" in label and "больничный" not in label for label in labels)
+    assert "Отмечено: <b>1</b> из 6" in h.last_text()
+    assert "По больничному или отпросу уже засчитано: <b>3</b>" in h.last_text()
+    assert "уже засчитано по больничному" in h.last_text()
+
+    await h.press(MARKER, "Хеврута")
+    assert any(label.startswith("✅") and "Хеврута" in label and "больничный" not in label for label in h.buttons())
+    assert "По больничному или отпросу уже засчитано: <b>2</b>" in h.last_text()
+    await h.press(MARKER, "Хеврута")
+    assert any(label.startswith("🤒") and "Хеврута" in label and label.endswith("больничный") for label in h.buttons())
+
+
 async def test_student_requests_several_events_and_sees_open_and_closed(h: Harness):
     student = await h.repo.create_student("Сидоров Сидор", 2023, "2026-09-01", SUPER)
     other = await h.repo.create_student("Чужой Чужак", 2023, "2026-09-01", SUPER)
