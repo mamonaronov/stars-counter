@@ -35,7 +35,7 @@ from services.students import (
 )
 from states import StudentSG
 from utils.callbacks import NAV_MAIN, SEC_STUDENTS, SEC_VERIFY
-from utils.formatting import course_text, esc, students_word
+from utils.formatting import course_text, esc, percent_text, students_word
 from utils.telegram import answer_callback
 from utils.time import format_dt_iso, local_today, parse_date_text
 
@@ -219,13 +219,17 @@ async def show_student_events(
     events = list(period.events)
     eligible = [event for event in events if student.counts_on(event.day)]
     excuses = await repo.list_excuses(active_only=True, student_id=student.id)
-    rows = {row.event.id: row for row in compute_student_stats(student, events, present, excuses).rows}
+    stats = compute_student_stats(student, events, present, excuses)
+    rows = {row.event.id: row for row in stats.rows}
     present_n = sum(1 for event in eligible if event.id in present)
     excused_n = sum(1 for row in rows.values() if row.status == STATUS_EXCUSED)
     text = (
         f"✅ <b>Занятия</b>\n{esc(student.full_name)}\n{period_header(period)}\n\n"
+        f"Процент посещаемости: <b>{percent_text(stats.percent)}</b>\n"
         f"Отмечено: <b>{present_n}</b> из {len(eligible)}\n"
     )
+    if stats.mandatory_total == 0:
+        text += "Обязательных занятий в периоде пока нет, процент не считается.\n"
     if excused_n:
         text += f"По больничному или отпросу уже засчитано: <b>{excused_n}</b>\n"
     text += "Нажмите на занятие, чтобы поставить или снять отметку."

@@ -774,14 +774,17 @@ async def test_student_card_toggles_attendance_by_event(h: Harness):
     await h.press(MARKER, "Иванов")
     await h.press(MARKER, "Занятия")
     assert "Текущий: Октябрь 2026" in h.last_text()
+    assert "Процент посещаемости: <b>0,00%</b>" in h.last_text()
     assert any("Семинар" in label for label in h.buttons())
     assert not any("Лекция" in label for label in h.buttons())
 
     await h.press(MARKER, "Семинар")
     assert await h.repo.is_present(october.id, student.id)
     assert "Отмечено" in (h.session.last("AnswerCallbackQuery").text or "")
+    assert "Процент посещаемости: <b>100,00%</b>" in h.last_text()
     await h.press(MARKER, "Семинар")
     assert not await h.repo.is_present(october.id, student.id)
+    assert "Процент посещаемости: <b>0,00%</b>" in h.last_text()
 
     await h.press(MARKER, "Все месяцы")
     await h.press(MARKER, "Сентябрь 2026")
@@ -821,10 +824,17 @@ async def test_student_events_show_sick_leave_and_leave_as_already_counted(h: Ha
     assert "Отмечено: <b>1</b> из 6" in h.last_text()
     assert "По больничному или отпросу уже засчитано: <b>3</b>" in h.last_text()
     assert "уже засчитано по больничному" in h.last_text()
+    assert "Процент посещаемости: <b>100,00%</b>" in h.last_text()
+
+    await h.press(MARKER, "Талмуд")
+    assert "Процент посещаемости: <b>125,00%</b>" in h.last_text()
+    await h.press(MARKER, "Талмуд")
+    assert "Процент посещаемости: <b>100,00%</b>" in h.last_text()
 
     await h.press(MARKER, "Хеврута")
     assert any(label.startswith("✅") and "Хеврута" in label and "больничный" not in label for label in h.buttons())
     assert "По больничному или отпросу уже засчитано: <b>2</b>" in h.last_text()
+    assert "Процент посещаемости: <b>100,00%</b>" in h.last_text()
     await h.press(MARKER, "Хеврута")
     assert any(label.startswith("🤒") and "Хеврута" in label and label.endswith("больничный") for label in h.buttons())
 
