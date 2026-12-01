@@ -8,6 +8,7 @@ class NewEventSG(StatesGroup):
     time = State()
     title = State()
     kind = State()
+    month = State()
 
 
 class EditEventSG(StatesGroup):

@@ -50,6 +50,54 @@ def period_title_for(closer: Event) -> str:
     return closer.month_title or month_title(closer.day)
 
 
+# A lesson that does not exist yet sorts after any saved lesson with the same date and time.
+_PROSPECTIVE_ID = 2**31
+
+
+def prospective_sort_key(day: date, start_time: str | None) -> tuple:
+    return (day.isoformat(), start_time or "", _PROSPECTIVE_ID)
+
+
+def backdated_closer_to_extend(
+    events: list[Event],
+    day: date,
+    start_time: str | None,
+    today: date,
+) -> Event | None:
+    """Closer of the shut month a new lesson would leave behind.
+
+    The lesson is before today and later than every closed month, so chronology
+    would put it in the open period. A date inside a closed month, or today and
+    later, does not need a question.
+    """
+    if day >= today:
+        return None
+    closers = [event for event in events if event.closes_month]
+    if not closers:
+        return None
+    closer = max(closers, key=lambda event: event.sort_key)
+    if prospective_sort_key(day, start_time) <= closer.sort_key:
+        return None
+    return closer
+
+
+def lessons_joining_closed_month(
+    events: list[Event],
+    closer: Event,
+    day: date,
+    start_time: str | None,
+) -> list[Event]:
+    """Lessons now in the open period that would join the closed month.
+
+    They sit after the current closer and at or before the new lesson. The new
+    lesson itself is not in the list.
+    """
+    end = prospective_sort_key(day, start_time)
+    joining = [event for event in events if closer.sort_key < event.sort_key <= end]
+    joining.sort(key=lambda event: event.sort_key)
+    return joining
+
+
 def open_period_title(events: list[Event], today: date) -> str:
     if events:
         return f"Текущий: {month_title(events[-1].day)}"

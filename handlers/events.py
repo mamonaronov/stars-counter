@@ -15,6 +15,7 @@ from database.queries import MonthBoundaryError, Repo
 from handlers.common import KIND_TITLES, event_title_line, load_periods, require_level, respond
 from keyboards.main import (
     back_kb,
+    btn,
     calendar_kb,
     cancel_kb,
     confirm_kb,
@@ -30,13 +31,23 @@ from keyboards.main import (
     time_kb,
 )
 from services.audit import audit, format_audit_entry
-from services.periods import drop_scheduled_month_end_unless, period_of_event, period_range_text, set_scheduled_month_end
+from services.periods import (
+    backdated_closer_to_extend,
+    drop_scheduled_month_end_unless,
+    lesson_that_closes_on,
+    lessons_joining_closed_month,
+    period_of_event,
+    period_range_text,
+    period_title_for,
+    scheduled_month_end,
+    set_scheduled_month_end,
+)
 from services.roles import Actor
 from states import EditEventSG, NewEventSG
 from utils.callbacks import NAV_MAIN, SEC_EVENTS, SEC_NEW_EVENT
 from utils.formatting import esc, short_name
 from utils.telegram import answer_callback, safe_edit
-from utils.time import local_now, local_today, parse_date_text, parse_hhmm
+from utils.time import format_date, local_now, local_today, parse_date_text, parse_hhmm
 
 router = Router(name="events")
 
@@ -151,10 +162,39 @@ async def new_event_template(cb: CallbackQuery, state: FSMContext, repo: Repo, c
     )
 
 
+def _lesson_stamp(day: date, start_time: str | None) -> str:
+    stamp = format_date(day)
+    if start_time:
+        stamp += f" {start_time}"
+    return stamp
+
+
+def _month_choice_text(closer: Event, day: date, start_time: str | None, joining: list[Event]) -> str:
+    title = period_title_for(closer)
+    lines = [
+        f"Дата <b>{_lesson_stamp(day, start_time)}</b> позже конца закрытого месяца "
+        f"(<b>{esc(closer.title)}</b>, {_lesson_stamp(closer.day, closer.start_time)}) и раньше сегодняшнего дня.",
+        "",
+        f"Добавить её в <b>{esc(title)}</b> и сделать это занятие последним в нём или оставить в текущем месяце?",
+    ]
+    if joining:
+        moved = ", ".join(f"{esc(event.title)} {_lesson_stamp(event.day, event.start_time)}" for event in joining)
+        lines += ["", f"В «{esc(title)}» вместе с ним перейдут занятия, которые сейчас в текущем: {moved}."]
+    return "\n".join(lines)
+
+
+def _month_choice_kb():
+    b = InlineKeyboardBuilder()
+    b.row(btn("Добавить в закрытый месяц", "nm:closed"))
+    b.row(btn("Оставить в текущем", "nm:open"))
+    b.row(*nav_row("nm:back"))
+    return b.as_markup()
+
+
 async def _ask_time(target: CallbackQuery | Message, state: FSMContext, day: date) -> None:
     data = await state.get_data()
     await state.set_state(NewEventSG.time)
-    await state.update_data(ev_date=day.isoformat())
+    await state.update_data(ev_date=day.isoformat(), ev_month=None)
     await respond(
         target,
         f"Дата: <b>{day.strftime('%d.%m.%Y')}</b>\n\nВремя начала? Нажмите кнопку или напишите, например <code>10:30</code>.",
@@ -237,19 +277,86 @@ async def new_event_kind(cb: CallbackQuery, state: FSMContext, repo: Repo, confi
     await _create_event(cb, state, repo, config, actor, title=data["ev_title"], kind=kind)
 
 
+@router.callback_query(NewEventSG.month, F.data.startswith("nm:"))
+async def new_event_month(cb: CallbackQuery, state: FSMContext, repo: Repo, config: Config, actor: Actor | None) -> None:
+    if not await require_level(cb, actor):
+        await state.clear()
+        return
+    assert actor is not None
+    choice = cb.data.split(":", 1)[1]
+    data = await state.get_data()
+    if choice == "back":
+        await _ask_time(cb, state, date.fromisoformat(data["ev_date"]))
+        return
+    if choice not in {"closed", "open"}:
+        await answer_callback(cb, "Неизвестное действие", show_alert=True)
+        return
+    await state.update_data(ev_month=choice)
+    await _create_event(cb, state, repo, config, actor, title=data["ev_title"], kind=data["ev_kind"])
+
+
+@router.message(NewEventSG.month)
+async def new_event_month_text(message: Message) -> None:
+    await message.answer("Нажмите «Добавить в закрытый месяц» или «Оставить в текущем».")
+
+
 async def _create_event(target: CallbackQuery | Message, state: FSMContext, repo: Repo, config: Config, actor: Actor, *, title: str, kind: str) -> None:
     if not await require_level(target, actor):
         await state.clear()
         return
+    await state.update_data(ev_title=title, ev_kind=kind)
     data = await state.get_data()
+    day = date.fromisoformat(data["ev_date"])
+    start_time = data.get("ev_time")
+    choice = data.get("ev_month")
+    events = await repo.list_events()
+    today = local_today(config.timezone)
+    closer = backdated_closer_to_extend(events, day, start_time, today)
+    if closer is not None and choice not in {"closed", "open"}:
+        joining = lessons_joining_closed_month(events, closer, day, start_time)
+        await state.set_state(NewEventSG.month)
+        await respond(target, _month_choice_text(closer, day, start_time, joining), _month_choice_kb())
+        return
     event = await repo.create_event(
         title=title,
         kind=kind,
         event_date=data["ev_date"],
-        start_time=data.get("ev_time"),
+        start_time=start_time,
         template_id=data.get("tpl_id"),
         created_by=actor.telegram_id,
     )
+    notice = "Занятие создано"
+    if choice == "closed" and closer is not None:
+        month_name = period_title_for(closer)
+        try:
+            await repo.set_month_closer(
+                event.id,
+                previous_closer_id=closer.id,
+                month_title=closer.month_title or month_name,
+            )
+        except MonthBoundaryError:
+            notice = "Занятие создано. Конец месяца уже изменился, оно осталось в текущем."
+        else:
+            await drop_scheduled_month_end_unless(repo, event.day)
+            await audit(
+                repo,
+                actor,
+                "month.move",
+                entity_type="event",
+                entity_id=event.id,
+                месяц=month_name,
+                последнее_занятие=f"{event.day.strftime('%d.%m.%Y')} {event.title}",
+            )
+            refreshed = await repo.get_event(event.id)
+            if refreshed is not None:
+                event = refreshed
+            notice = f"Занятие создано. Оно последнее в месяце «{month_name}»."
+    elif choice == "open" and await scheduled_month_end(repo) == event.day:
+        # This lesson would become the month end as soon as the scheduled day is applied.
+        target = lesson_that_closes_on(await repo.list_events(), event.day)
+        if target is not None and target.id == event.id:
+            await set_scheduled_month_end(repo, None)
+            await audit(repo, actor, "month.unschedule", дата=format_date(event.day))
     await state.clear()
     await audit(
         repo,
@@ -262,7 +369,7 @@ async def _create_event(target: CallbackQuery | Message, state: FSMContext, repo
         время=event.start_time,
         тип=KIND_TITLES[kind],
     )
-    await show_marking(target, repo, event, notice="Занятие создано")
+    await show_marking(target, repo, event, notice=notice)
 
 
 # ------------------------------------------------------------- marking

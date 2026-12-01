@@ -5,9 +5,11 @@ from datetime import date
 from services.periods import (
     OPEN_KEY,
     Period,
+    backdated_closer_to_extend,
     build_periods,
     find_period,
     lesson_that_closes_on,
+    lessons_joining_closed_month,
     month_end_date_is_taken,
     period_button_label,
     period_of_event,
@@ -95,6 +97,27 @@ def test_scheduled_end_stays_ahead_of_a_closed_month():
     assert not scheduled_end_is_pending(periods, date(2026, 11, 30))
     assert month_end_date_is_taken(periods, date(2026, 11, 1))
     assert not month_end_date_is_taken(periods, date(2026, 12, 20))
+
+
+def test_backdated_lesson_after_the_closer_needs_a_choice():
+    closer = event(1, "2026-09-10", time="09:00", closes=True, title="Лекция")
+    early = event(2, "2026-10-02", title="Между")
+    later = event(3, "2026-10-12", title="Дальше")
+    events = [closer, early, later]
+    assert backdated_closer_to_extend(events, date(2026, 10, 8), None, TODAY) is closer
+    assert [item.title for item in lessons_joining_closed_month(events, closer, date(2026, 10, 8), None)] == ["Между"]
+    # same day, later than the closer, still before today
+    assert backdated_closer_to_extend(events, date(2026, 9, 10), "12:00", TODAY) is closer
+    # earlier the same day already belongs to the closed month
+    assert backdated_closer_to_extend(events, date(2026, 9, 10), "08:00", TODAY) is None
+    # inside the closed month, today, and the future stay unambiguous
+    assert backdated_closer_to_extend(events, date(2026, 9, 5), None, TODAY) is None
+    assert backdated_closer_to_extend(events, TODAY, None, TODAY) is None
+    assert backdated_closer_to_extend(events, date(2026, 10, 20), None, TODAY) is None
+    # a date between two closers belongs to the later closed month
+    october = event(4, "2026-10-20", closes=True)
+    assert backdated_closer_to_extend([closer, october], date(2026, 10, 5), None, TODAY) is None
+    assert backdated_closer_to_extend([event(1, "2026-09-01")], date(2026, 9, 2), None, TODAY) is None
 
 
 def test_mandatory_and_free_counts():

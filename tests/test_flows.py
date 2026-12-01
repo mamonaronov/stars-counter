@@ -419,6 +419,8 @@ async def test_full_flow(h: Harness):
     await h.press(MARKER, "Лекция по истории")
     await h.text(MARKER, "02.10.2026")
     await h.press(MARKER, "Без времени")
+    assert "закрытого месяца" in h.last_text()
+    await h.press(MARKER, "Оставить в текущем")
     await h.click(MARKER, "s:mon")
     labels = list(h.buttons())
     assert any("Сентябрь 2026 · 3 зан." in l for l in labels)
@@ -536,6 +538,76 @@ async def test_card_closer_moves_existing_boundary(h: Harness):
     assert (await h.repo.get_event(first.id)).closes_month == 1
     assert (await h.repo.get_event(first.id)).month_title == "Сентябрь 2026"
     assert (await h.repo.get_event(second.id)).closes_month == 0
+
+
+async def test_backdated_lesson_asks_which_month_it_belongs_to(h: Harness):
+    from datetime import date
+
+    from services.periods import build_periods, scheduled_month_end, set_scheduled_month_end
+    from utils.time import local_today
+
+    today = local_today(h.config.timezone)
+    closed = await h.repo.create_event("Лекция", "mandatory", "2026-09-10", "09:00", None, SUPER)
+    await h.repo.update_event(closed.id, closes_month=1, month_title="Сентябрь 2026")
+    await h.repo.create_event("Между", "mandatory", "2026-10-02", None, None, SUPER)
+    await set_scheduled_month_end(h.repo, date(2026, 10, 12))
+    await h.text(SUPER, "/start")
+
+    await h.click(SUPER, "s:new")
+    await h.press(SUPER, "Без шаблона")
+    await h.text(SUPER, "01.09.2026")
+    await h.press(SUPER, "Без времени")
+    await h.text(SUPER, "Раннее")
+    await h.press(SUPER, "Обязательное")
+    assert "Отметка присутствия" in h.last_text()
+
+    await h.click(SUPER, "s:new")
+    await h.press(SUPER, "Без шаблона")
+    await h.text(SUPER, today.strftime("%d.%m.%Y"))
+    await h.press(SUPER, "Без времени")
+    await h.text(SUPER, "Сегодняшнее")
+    await h.press(SUPER, "Обязательное")
+    assert "Отметка присутствия" in h.last_text()
+
+    await h.click(SUPER, "s:new")
+    await h.press(SUPER, "Без шаблона")
+    await h.text(SUPER, "08.10.2026")
+    await h.press(SUPER, "Без времени")
+    await h.text(SUPER, "Забытое")
+    await h.press(SUPER, "Свободное")
+    text = h.last_text()
+    assert "08.10.2026" in text and "Сентябрь 2026" in text and "Между 02.10.2026" in text
+    await h.press(SUPER, "Назад")
+    assert "Время начала" in h.last_text()
+    await h.press(SUPER, "Без времени")
+    await h.text(SUPER, "Забытое")
+    await h.press(SUPER, "Свободное")
+    await h.press(SUPER, "Добавить в закрытый месяц")
+    assert "последнее в месяце «Сентябрь 2026»" in h.session.last("AnswerCallbackQuery").text
+    forgotten = next(item for item in await h.repo.list_events() if item.title == "Забытое")
+    assert forgotten.closes_month == 1 and forgotten.month_title == "Сентябрь 2026" and forgotten.kind == "free"
+    assert (await h.repo.get_event(closed.id)).closes_month == 0
+    periods = build_periods(await h.repo.list_events(), today)
+    assert [item.title for item in periods[0].events] == ["Раннее", "Лекция", "Между", "Забытое"]
+    assert [item.title for item in periods[1].events] == ["Сегодняшнее"]
+    assert await scheduled_month_end(h.repo) is None
+
+    await h.click(SUPER, "s:new")
+    await h.press(SUPER, "Без шаблона")
+    await h.text(SUPER, "12.10.2026")
+    await h.press(SUPER, "Без времени")
+    await h.text(SUPER, "Новое")
+    await h.press(SUPER, "Обязательное")
+    assert "12.10.2026" in h.last_text()
+    await set_scheduled_month_end(h.repo, date(2026, 10, 12))
+    await h.press(SUPER, "Оставить в текущем")
+    kept = next(item for item in await h.repo.list_events() if item.title == "Новое")
+    assert kept.closes_month == 0
+    assert await scheduled_month_end(h.repo) is None
+    await h.click(SUPER, "s:mon")
+    assert (await h.repo.get_event(kept.id)).closes_month == 0
+    actions = [entry.action for entry in await h.repo.list_audit(limit=20)]
+    assert "month.move" in actions and "month.unschedule" in actions
 
 
 async def test_open_sick_leave_covers_until_it_is_closed(h: Harness):
