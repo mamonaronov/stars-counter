@@ -117,9 +117,7 @@ def main_menu(
         b.row(btn("🗓 Месяцы и отчёты", SEC_MONTHS), btn(req_label, SEC_REQUESTS))
         b.row(btn("🩺 Больничные и отпросы", SEC_EXCUSES), btn("📋 Шаблоны", SEC_TEMPLATES))
         if level < LEVEL_ASSIGNING_MARKER:
-            b.row(btn("👥 Студенты", SEC_STUDENTS), btn("🕵️ Журнал действий", SEC_AUDIT))
-        else:
-            b.row(btn("🕵️ Журнал действий", SEC_AUDIT))
+            b.row(btn("👥 Студенты", SEC_STUDENTS))
         b.row(btn("📢 Сообщение", SEC_BROADCAST), btn("🔎 Ник и ФИО", SEC_LOOKUP))
     else:
         b.row(btn("🗓 Месяцы и отчёты", SEC_MONTHS))
@@ -128,7 +126,7 @@ def main_menu(
     if level >= LEVEL_ADMIN:
         b.row(btn("📈 Статистика бота", SEC_USAGE), btn("📋 Логи контейнеров", SEC_LOGS))
     if level >= LEVEL_SUPERADMIN:
-        b.row(btn("🛠 Сервис", SEC_SERVICE))
+        b.row(btn("🕵️ Журнал действий", SEC_AUDIT), btn("🛠 Сервис", SEC_SERVICE))
     if level >= LEVEL_CHIEF_ADMIN:
         b.row(btn("🧹 Очистить все данные", SEC_WIPE))
     b.row(btn("ℹ️ Помощь", SEC_HELP), btn("✍️ Автор", SEC_AUTHOR))

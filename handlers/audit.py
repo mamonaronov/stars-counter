@@ -1,4 +1,4 @@
-"""Audit log viewer for markers and above."""
+"""Audit log viewer for the superadmin."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from database.queries import Repo
 from handlers.common import require_level, respond
 from keyboards.main import nav_row, pager_row
 from services.audit import format_audit_entry
-from services.roles import Actor
+from services.roles import LEVEL_SUPERADMIN, Actor
 from utils.callbacks import SEC_AUDIT
 
 router = Router(name="audit")
@@ -38,7 +38,7 @@ async def show_audit(cb: CallbackQuery, repo: Repo, config: Config, page: int) -
 
 @router.callback_query(F.data == SEC_AUDIT)
 async def open_audit(cb: CallbackQuery, state: FSMContext, repo: Repo, config: Config, actor: Actor | None) -> None:
-    if not await require_level(cb, actor):
+    if not await require_level(cb, actor, LEVEL_SUPERADMIN):
         return
     await state.clear()
     await show_audit(cb, repo, config, 0)
@@ -46,6 +46,6 @@ async def open_audit(cb: CallbackQuery, state: FSMContext, repo: Repo, config: C
 
 @router.callback_query(F.data.startswith("aud:"))
 async def audit_page(cb: CallbackQuery, repo: Repo, config: Config, actor: Actor | None) -> None:
-    if not await require_level(cb, actor):
+    if not await require_level(cb, actor, LEVEL_SUPERADMIN):
         return
     await show_audit(cb, repo, config, int(cb.data.split(":", 1)[1]))

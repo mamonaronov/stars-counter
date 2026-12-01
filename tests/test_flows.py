@@ -437,19 +437,21 @@ async def test_full_flow(h: Harness):
     await h.press(MARKER, "❌ Открыть обратно")
     assert all(e.closes_month == 0 for e in await h.repo.list_events())
 
-    # audit log is visible to markers and records roles
+    # audit log is visible only to the superadmin and records roles
     await h.click(MARKER, "s:aud")
-    text = h.last_text()
-    assert "Журнал действий" in text and "(отмечающий) открыл месяц обратно" in text
-    await h.press(MARKER, "»")
-    await h.press(MARKER, "»")
-    await h.press(MARKER, "»")
-    assert "(суперадмин) добавил студента" in h.last_text()
-    # per-event history
-    await h.click(MARKER, f"evh:{event1.id}:0")
-    assert "отметил присутствие" in h.last_text() and "снял отметку" in h.last_text()
+    assert "Недостаточно прав" in h.session.last("AnswerCallbackQuery").text
     await h.click(STUDENT, "s:aud")
     assert "Недостаточно прав" in h.session.last("AnswerCallbackQuery").text
+    await h.click(SUPER, "s:aud")
+    text = h.last_text()
+    assert "Журнал действий" in text and "(отмечающий) открыл месяц обратно" in text
+    await h.press(SUPER, "»")
+    await h.press(SUPER, "»")
+    await h.press(SUPER, "»")
+    assert "(суперадмин) добавил студента" in h.last_text()
+    # per-event history stays available to markers
+    await h.click(MARKER, f"evh:{event1.id}:0")
+    assert "отметил присутствие" in h.last_text() and "снял отметку" in h.last_text()
 
     # chief transfers his role to Petrov, keeps "marker"
     await h.text(CHIEF, "/menu")
