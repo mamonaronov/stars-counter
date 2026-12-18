@@ -376,3 +376,71 @@ async def test_guest_cannot_open_uptime(h):
     await h.text(99, "/start")
     await h.click(99, "ad:vpn")
     assert "Недостаточно прав" in h.session.last("AnswerCallbackQuery").text
+
+
+async def test_direct_mode_with_disabled_monitor_hides_ping_ui(tmp_path):
+    from database.database import Database
+    from tests.conftest import make_config
+    from tests.harness import Harness
+
+    config = make_config(tmp_path, proxy_mode="direct", vpn_monitor_enabled=False)
+    db = Database(config)
+    await db.initialize()
+    try:
+        h = Harness(config, db)
+        await h.text(1, "/start")
+        await h.click(1, "s:srv")
+        service_text = h.last_text()
+        assert "Замеры пинга" not in service_text
+        assert "Пинг:" not in service_text
+
+        await h.press(1, "Аптайм")
+        uptime_text = h.last_text()
+        assert uptime_text.startswith("🗄️ <b>Аптайм</b>")
+        assert "VPN" not in uptime_text
+        assert "Замеров:" not in uptime_text
+        buttons = h.buttons()
+        assert "📈 Load avg за сутки" in buttons
+        assert "Ноды" not in buttons
+        assert "Подписки" not in buttons
+        assert "Очистить пинги" not in buttons
+
+        await h.click(1, "advc:24h")
+        assert "выключен" in h.session.last("AnswerCallbackQuery").text
+        await h.click(1, "advl:24h")
+        assert "выключен" in h.session.last("AnswerCallbackQuery").text
+        await h.click(1, "advw:24h:n")
+        assert "выключен" in h.session.last("AnswerCallbackQuery").text
+    finally:
+        await db.close()
+
+
+async def test_direct_mode_with_enabled_monitor_shows_ping_without_nodes(tmp_path):
+    from database.database import Database
+    from tests.conftest import make_config
+    from tests.harness import Harness
+
+    config = make_config(tmp_path, proxy_mode="direct", vpn_monitor_enabled=True)
+    db = Database(config)
+    await db.initialize()
+    try:
+        h = Harness(config, db)
+        await h.repo.insert_vpn_sample(to_iso(now_utc()), True, 42, None, None, None, 100.0)
+        await h.text(1, "/start")
+        await h.click(1, "s:srv")
+        service_text = h.last_text()
+        assert "Пинг: 42 мс" in service_text
+        assert "нода неизвестна" not in service_text
+
+        await h.press(1, "Аптайм")
+        uptime_text = h.last_text()
+        assert "Аптайм и задержка бота" in uptime_text
+        assert "Топ нод" not in uptime_text
+        assert "Топ подписок" not in uptime_text
+        buttons = h.buttons()
+        assert "[Пинг]" in buttons
+        assert "Доступность" in buttons
+        assert "Ноды" not in buttons
+        assert "Подписки" not in buttons
+    finally:
+        await db.close()

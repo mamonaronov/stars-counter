@@ -363,8 +363,15 @@ def admin_vpn_kb(
     view: str = "n",
     *,
     rounded: bool = False,
+    monitor_enabled: bool = True,
+    show_proxy_views: bool = True,
 ) -> InlineKeyboardMarkup:
-    if view not in {"n", "s", "a"}:
+    if not monitor_enabled:
+        view = "n"
+        rounded = False
+    elif not show_proxy_views:
+        view = "a" if view == "a" else "n"
+    elif view not in {"n", "s", "a"}:
         view = "n"
     if view != "a":
         rounded = False
@@ -381,22 +388,30 @@ def admin_vpn_kb(
     state = _vpn_state(view, rounded=rounded)
     for labels in rows:
         b.row(*[btn(_selected(label, key == period), f"adv:{key}:{state}") for key, label in labels])
-    b.row(
-        btn(_selected("Ноды", view == "n"), tail("n")),
-        btn(_selected("Подписки", view == "s"), tail("s")),
-        btn(_selected("Доступность", view == "a"), tail("a", next_rounded=rounded)),
-    )
     span = _VPN_SPAN_LABELS.get(period, "сутки")
-    if view == "a":
-        b.row(btn(_selected("Округление", rounded), tail("a", next_rounded=not rounded)))
-    b.row(btn(f"📄 Логи за {span}", f"advl:{period}"))
-    if view == "a":
-        b.row(btn(f"📈 Доступность за {span}", f"advc:{period}:a" + (":r" if rounded else "")))
-    else:
-        chart_view = ":s" if view == "s" else ""
-        b.row(btn(f"📈 Картинки за {span}", f"advc:{period}{chart_view}"))
+    if monitor_enabled:
+        if show_proxy_views:
+            b.row(
+                btn(_selected("Ноды", view == "n"), tail("n")),
+                btn(_selected("Подписки", view == "s"), tail("s")),
+                btn(_selected("Доступность", view == "a"), tail("a", next_rounded=rounded)),
+            )
+        else:
+            b.row(
+                btn(_selected("Пинг", view == "n"), tail("n")),
+                btn(_selected("Доступность", view == "a"), tail("a", next_rounded=rounded)),
+            )
+        if view == "a":
+            b.row(btn(_selected("Округление", rounded), tail("a", next_rounded=not rounded)))
+        b.row(btn(f"📄 Логи за {span}", f"advl:{period}"))
+        if view == "a":
+            b.row(btn(f"📈 Доступность за {span}", f"advc:{period}:a" + (":r" if rounded else "")))
+        else:
+            chart_view = ":s" if (show_proxy_views and view == "s") else ""
+            b.row(btn(f"📈 Картинки за {span}", f"advc:{period}{chart_view}"))
     b.row(btn(f"📈 Load avg за {span}", f"adld:{period}"))
-    b.row(btn("🗑 Очистить пинги", _vpn_callback("advw", period, view)))
+    if monitor_enabled:
+        b.row(btn("🗑 Очистить пинги", _vpn_callback("advw", period, view)))
     b.row(btn("🛠 Сервис", SEC_SERVICE), btn("🏠 Меню", NAV_MAIN))
     return b.as_markup()
 

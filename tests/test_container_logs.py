@@ -88,6 +88,13 @@ async def test_missing_mihomo_still_returns_a_second_file(config: Config):
     assert "не найден" in log_caption(files[1], config.timezone)
 
 
+async def test_direct_mode_reads_only_bot_container_logs(config: Config):
+    engine = _Engine()
+    files = await read_runtime_logs(replace(config, proxy_mode="direct"), engine)
+    assert [item.name for item in files] == ["stars-counter-bot"]
+    assert engine.logged == ["stars-counter-bot"]
+
+
 def test_split_zip_parts_unpack_into_the_original_file(tmp_path):
     if shutil.which("zip") is None or shutil.which("7z") is None:
         pytest.skip("нужны zip и 7z")

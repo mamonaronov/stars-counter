@@ -191,7 +191,7 @@ def format_byte_size(n: int) -> str:
 def make_probe_bot(config: Config) -> Bot:
     """Separate Bot/session for getMe probes so a hung ping cannot kill polling."""
     session = make_telegram_session(
-        config.telegram_proxy_url,
+        config.effective_telegram_proxy_url,
         float(config.vpn_monitor_timeout_seconds),
     )
     return Bot(token=config.bot_token, session=session)
@@ -233,6 +233,8 @@ async def fetch_auto_now(config: Config) -> tuple[str | None, str | None]:
     Follows nested groups (AUTO → FAST/BACKUP → leaf) so the sample stores the node,
     not the inner group name.
     """
+    if not config.use_proxy:
+        return None, None
     if not config.mihomo_api_secret:
         return None, "mihomo_secret_missing"
     base = config.mihomo_api_url.rstrip("/")
@@ -369,8 +371,11 @@ class VpnMonitor:
             "subscription": None,
             "mihomo_error": None,
         }
-        node_raw, mihomo_error = await fetch_auto_now(self.config)
-        node_name, subscription = parse_node(node_raw)
+        if self.config.use_proxy:
+            node_raw, mihomo_error = await fetch_auto_now(self.config)
+            node_name, subscription = parse_node(node_raw)
+        else:
+            node_name, subscription, mihomo_error = None, None, None
         self._open["node_name"] = node_name
         self._open["subscription"] = subscription
         self._open["mihomo_error"] = mihomo_error
@@ -403,6 +408,8 @@ async def ping_status_line(repo: Repo, config: Config) -> str:
     if sample is None:
         return f"Замеры пинга: ещё нет · {every} · {tail}"
     ping = f"{sample.latency_ms} мс" if sample.ok and sample.latency_ms is not None else "нет ответа"
-    node = esc(sample.node_name) if sample.node_name else "нода неизвестна"
     when = format_dt_iso(sample.measured_at, config.timezone)
-    return f"Пинг: {ping} · {node} · {when} · {every} · {tail}"
+    if config.use_proxy:
+        node = esc(sample.node_name) if sample.node_name else "нода неизвестна"
+        return f"Пинг: {ping} · {node} · {when} · {every} · {tail}"
+    return f"Пинг: {ping} · {when} · {every} · {tail}"

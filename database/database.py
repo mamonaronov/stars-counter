@@ -444,7 +444,8 @@ class Database:
         if not await self.integrity_ok():
             raise DatabaseUnrecoverableError("Database failed integrity_check after migrate")
         await self._assert_wal()
-        await self._init_vpn_database()
+        if self.config.vpn_monitor_enabled:
+            await self._init_vpn_database()
         await self._init_load_database()
 
     async def _init_load_database(self) -> None:

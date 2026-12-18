@@ -86,9 +86,9 @@ docker compose up -d
 
 В логах ожидаются `SQLite WAL mode confirmed` и `Polling started`. Остановка: `docker compose stop bot` (перед выходом бот делает бэкап на диск; чтобы ждать без лимита — `docker compose stop -t -1 bot`).
 
-Если Telegram с сервера недоступен напрямую, заполните `TELEGRAM_PROXY_URL=socks5h://proxy:11808` и поднимите рядом compose **mihomo-proxy** с Docker-сетью `telegram-proxy`; `./deploy.sh` сам добавит `docker-compose.proxy.yml`.
+По умолчанию (`PROXY_MODE=direct`) бот ходит в Telegram напрямую и использует только `docker-compose.yml`. Если Telegram с сервера недоступен, задайте `PROXY_MODE=mihomo` и `TELEGRAM_PROXY_URL=socks5h://proxy:11808`, и поднимите рядом compose **mihomo-proxy** с Docker-сетью `telegram-proxy`; `./deploy.sh` сам добавит `docker-compose.proxy.yml`.
 
-Кнопка **Логи контейнеров** есть в меню у админа и выше, а у суперадмина ещё и в 🛠 Сервис. Она присылает журналы `stars-counter-bot` и `mihomo-proxy` с момента последнего запуска каждого контейнера, в том же виде, что `docker compose logs`. Если файл больше лимита Telegram, вместо него приходят тома `.z01`, `.z02`, … и `.zip`: все части в одну папку, открыть `.zip` в 7-Zip — получится один лог. Для чтения контейнеров в бота подключён сокет `/var/run/docker.sock`.
+Кнопка **Логи контейнеров** есть в меню у админа и выше, а у суперадмина ещё и в 🛠 Сервис. Она присылает журнал `stars-counter-bot` (а при `PROXY_MODE=mihomo` ещё и `mihomo-proxy`) с момента последнего запуска каждого контейнера, в том же виде, что `docker compose logs`. Если файл больше лимита Telegram, вместо него приходят тома `.z01`, `.z02`, … и `.zip`: все части в одну папку, открыть `.zip` в 7-Zip — получится один лог. Для чтения контейнеров в бота подключён сокет `/var/run/docker.sock`.
 
 Локально без Docker (Python 3.11+):
 
@@ -114,8 +114,9 @@ DB_PATH=./data/database.sqlite3 BACKUP_PATH=./backups python bot.py
 | `MARKERS_GROUP_ID` | нет | пусто | ID группы отмечающих для Excel с посещаемостью. Пусто — подключить командой `/bindgroup` |
 | `MARKERS_EXPORT_INTERVAL_MINUTES` | нет | `10` | как часто обновлять таблицу в группе, если данные изменились (`0` — только вручную) |
 | `LOG_LEVEL` | нет | `INFO` | уровень JSON-логов |
-| `TELEGRAM_PROXY_URL` | нет | пусто | SOCKS5 для Telegram API |
-| `VPN_MONITOR_ENABLED` | нет | `1` | замеры пинга Telegram и текущей ноды mihomo (`0` — выкл) |
+| `PROXY_MODE` | нет | `direct` (или `mihomo`, если задан `TELEGRAM_PROXY_URL`) | `direct` — прямое подключение без mihomo; `mihomo` — через `docker-compose.proxy.yml` и прокси |
+| `TELEGRAM_PROXY_URL` | нет | пусто | SOCKS5 для Telegram API (используется только при `PROXY_MODE=mihomo`) |
+| `VPN_MONITOR_ENABLED` | нет | `0` при `direct`, `1` при `mihomo` | замеры пинга Telegram (`getMe`, в `mihomo` — ещё и нода). Можно явно включить/выключить (`1` / `0`) |
 | `VPN_MONITOR_INTERVAL_SECONDS` | нет | `10` | пауза между замерами, не меньше 5 с |
 | `VPN_MONITOR_TIMEOUT_SECONDS` | нет | `8` | сколько ждать ответ `getMe` |
 | `VPN_DB_MAX_MB` | нет | `500` | потолок файла замеров. Выше — удаляются самые старые, затем `VACUUM` |
@@ -124,7 +125,7 @@ DB_PATH=./data/database.sqlite3 BACKUP_PATH=./backups python bot.py
 | `MIHOMO_API_SECRET` | нет | пусто | тот же секрет, что в `.env` mihomo-proxy. Без него пишется только пинг, без имени ноды |
 | `MIHOMO_PROXY_GROUP` | нет | `AUTO` | группа, чью выбранную ноду записывать |
 | `BOT_CONTAINER_NAME` | нет | `stars-counter-bot` | контейнер, чьи логи шлёт кнопка в сервисе |
-| `MIHOMO_CONTAINER_NAME` | нет | `mihomo-proxy` | второй контейнер для той же кнопки |
+| `MIHOMO_CONTAINER_NAME` | нет | `mihomo-proxy` | второй контейнер для той же кнопки (только при `PROXY_MODE=mihomo`) |
 | `DOCKER_SOCKET` | нет | `/var/run/docker.sock` | сокет Docker внутри контейнера бота |
 
 ## Первые шаги после запуска
@@ -172,7 +173,7 @@ SQLite + aiosqlite, WAL, `foreign_keys=ON`. Схема версионирует�
 
 В группу бэкапов уходит архив `.zip`: снимок базы, `.env` и конфиги (`docker-compose.yml`, `Dockerfile`, `deploy/` и остальное из корня). Имя файла: `stars-counter-backup_01-08-2026_10-10-10_{короткий-хеш}_{тема-коммита}_db{версия}.zip` (время в `TIMEZONE`). Сообщение без звука. Интервал — `TELEGRAM_BACKUP_INTERVAL_MINUTES`, по умолчанию **60 минут**, отсчёт от последней успешной отправки в группу. Новый файл уходит при любом изменении хранимых данных: студенты, верификация, роли, занятия, отметки, больничные, запросы, журнал и настройки. Не учитываются открытые диалоги, повторные нажатия кнопок и время последнего визита. Пока группа не привязана, задание пропускается. Если Telegram или прокси недоступны, попытка повторяется через 1 минуту, затем через 2, 4, 8… и не реже чем раз в час. Отметка об успехе пишется только после доставки, поэтому простой в пару часов не теряет изменения: архив уйдёт, когда связь вернётся. Неотправленный файл на диске не копится — следующий повтор собирает снимок заново. Суперадмин добавляет бота в группу (она привяжется сама) или пишет там `/backup_here`. Если бота удалили из группы, привязка снимается. В личку архив уходит только по кнопке 🛠 Сервис → 📦 Прислать бэкап сейчас и на расписание группы не влияет.
 
-Пинг Telegram и текущая нода mihomo пишутся в отдельный файл `vpn.sqlite3` (по умолчанию рядом с основной базой), раз в `VPN_MONITOR_INTERVAL_SECONDS`. Этот файл не попадает ни в дисковый бэкап, ни в архив группы. Размер считается вместе с `-wal` и `-shm`: если он больше `VPN_DB_MAX_MB` (500 МБ), самые старые замеры удаляются и база сжимается. Последний замер виден в 🛠 Сервис. Чтобы в строке была нода, задайте `MIHOMO_API_SECRET` и, в Docker, `MIHOMO_API_URL=http://proxy:19090`.
+При включённом мониторинге (`VPN_MONITOR_ENABLED=1`) пинг Telegram и (в режиме `PROXY_MODE=mihomo`) текущая нода mihomo пишутся в отдельный файл `vpn.sqlite3` (по умолчанию рядом с основной базой), раз в `VPN_MONITOR_INTERVAL_SECONDS`. При `VPN_MONITOR_ENABLED=0` (по умолчанию для `PROXY_MODE=direct`) `vpn.sqlite3` не создаётся, а в «Аптайме» остаются аптайм бота/сервера, `load avg` и статус бэкапов. Файл `vpn.sqlite3` не попадает ни в дисковый бэкап, ни в архив группы. Размер считается вместе с `-wal` и `-shm`: если он больше `VPN_DB_MAX_MB` (500 МБ), самые старые замеры удаляются и база сжимается. Последний замер виден в 🛠 Сервис. Чтобы в строке была нода, задайте `PROXY_MODE=mihomo`, `MIHOMO_API_SECRET` и, в Docker, `MIHOMO_API_URL=http://proxy:19090`.
 
 Отдельно от копии базы бот ведёт живую Excel-таблицу в группе отмечающих. Файл содержит все периоды: каждому соответствует свой лист журнала. Раз в `MARKERS_EXPORT_INTERVAL_MINUTES` бот проверяет, изменились ли студенты, занятия, отметки или больничные, и если да — присылает новый файл, закрепляет его и удаляет предыдущий. Прислать сейчас можно из 🛠 Сервис. Отключить сохранённую командой группу — `/unbindgroup` (если задан `MARKERS_GROUP_ID`, снова используется он). Чтобы закрепление работало, бот должен быть администратором группы с правом закреплять сообщения.
 
@@ -184,6 +185,13 @@ cp backups/scheduled_YYYYMMDD_HHMMSS_ffffff.sqlite3 data/database.sqlite3
 rm -f data/database.sqlite3-wal data/database.sqlite3-shm
 docker compose up -d
 ```
+
+Перенос на новый сервер из архива Telegram-бэкапов (`.zip`):
+
+1. Остановите старого бота (`./down.sh`), чтобы два процесса с одним `BOT_TOKEN` не конфликтовали на polling.
+2. На новом сервере клонируйте репозиторий, создайте `data/` и распакуйте из `.zip`-архива только `database.sqlite3` в `data/database.sqlite3` (каталог `configs/` из архива брать не нужно).
+3. Создайте `.env` из `.env.example`, задайте `BOT_TOKEN`, `SUPERADMIN_TELEGRAM_ID`, `TIMEZONE=Europe/Moscow` и `PROXY_MODE=direct` (старые переменные `TELEGRAM_PROXY_URL` / `MIHOMO_*` переносить не нужно).
+4. Запустите `./deploy.sh` и проверьте `docker compose logs -f bot`.
 
 Обновление: `git pull --ff-only && ./deploy.sh`.
 

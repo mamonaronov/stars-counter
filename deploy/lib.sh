@@ -31,6 +31,30 @@ env_file_value() {
   printf '%s' "$val"
 }
 
+resolve_proxy_mode() {
+  local file="$1"
+  local raw=""
+  local proxy_url=""
+  if [[ -f "$file" ]]; then
+    raw="$(env_file_value PROXY_MODE "$file")"
+    proxy_url="$(env_file_value TELEGRAM_PROXY_URL "$file")"
+  fi
+  raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
+  if [[ -n "$raw" ]]; then
+    case "$raw" in
+      direct|mihomo) printf '%s' "$raw" ;;
+      *)
+        echo "error: PROXY_MODE must be 'direct' or 'mihomo', got '$raw'" >&2
+        return 1
+        ;;
+    esac
+  elif [[ -n "$proxy_url" ]]; then
+    printf '%s' "mihomo"
+  else
+    printf '%s' "direct"
+  fi
+}
+
 run_sudo() {
   if [[ "$(id -u)" -eq 0 ]]; then
     "$@"

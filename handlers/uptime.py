@@ -224,7 +224,15 @@ async def _vpn_report(
     view: str = "n",
     since_boot: bool = False,
 ) -> str:
-    _key, start, end, title = await _vpn_window(repo, period_key, now, since_boot=since_boot)
+    end = now or now_utc()
+    extra = await _admin_status_pairs(repo, config, end)
+    load_avg = await capture_server_load(repo.db)
+    if not config.vpn_monitor_enabled:
+        lines = ["🗄️ <b>Аптайм</b>", ""]
+        lines.extend(uptime_report_lines(extra, load_avg=load_avg))
+        return "\n".join(lines)
+
+    _key, start, end, title = await _vpn_window(repo, period_key, end, since_boot=since_boot)
     start_iso, end_iso = to_iso(start), to_iso(end)
     summary = await repo.vpn_latency_summary(start_iso, end_iso)
     interval = max(1, config.vpn_monitor_interval_seconds)
@@ -238,10 +246,9 @@ async def _vpn_report(
     )
     summary["service_down"] = service_down
     summary["server_off"] = server_off
-    extra = await _admin_status_pairs(repo, config, end)
-    load_avg = await capture_server_load(repo.db)
 
-    lines = ["🛡 <b>VPN / задержка бота</b>", ""]
+    heading = "🛡 <b>VPN / задержка бота</b>" if config.use_proxy else "🗄️ <b>Аптайм и задержка бота</b>"
+    lines = [heading, ""]
     lines.extend(uptime_report_lines(extra, load_avg=load_avg))
 
     total = summary["total"]
@@ -274,20 +281,18 @@ async def _vpn_report(
             *_vpn_bucket_lines(summary, interval, expected),
         ]
     )
-    if view == "s":
-        top_subs = await repo.vpn_top_subscriptions(start_iso, end_iso, limit=5)
-        _append_vpn_top(lines, "Топ подписок:", top_subs, _subscription_title)
-    elif view != "a":
-        top_nodes = await repo.vpn_top_nodes(start_iso, end_iso, limit=5)
-        _append_vpn_top(
-            lines,
-            "Топ нод:",
-            top_nodes,
-            lambda row: f"<code>{html.escape(row['node_name'] or '—')}</code>",
-        )
-    if not config.vpn_monitor_enabled:
-        lines.append("")
-        lines.append("Монитор выключен (VPN_MONITOR_ENABLED=0).")
+    if config.use_proxy:
+        if view == "s":
+            top_subs = await repo.vpn_top_subscriptions(start_iso, end_iso, limit=5)
+            _append_vpn_top(lines, "Топ подписок:", top_subs, _subscription_title)
+        elif view != "a":
+            top_nodes = await repo.vpn_top_nodes(start_iso, end_iso, limit=5)
+            _append_vpn_top(
+                lines,
+                "Топ нод:",
+                top_nodes,
+                lambda row: f"<code>{html.escape(row['node_name'] or '—')}</code>",
+            )
     return "\n".join(lines)
 
 
@@ -340,6 +345,16 @@ async def _load_window(load_db, period_key: str):
     return key, start, end, title
 
 
+def _uptime_kb(config: Config, period: str, view: str = "n", *, rounded: bool = False):
+    return admin_vpn_kb(
+        period,
+        view,
+        rounded=rounded,
+        monitor_enabled=config.vpn_monitor_enabled,
+        show_proxy_views=config.use_proxy,
+    )
+
+
 @router.callback_query(F.data == "ad:vpn")
 @router.callback_query(F.data.startswith("adv:"))
 async def admin_vpn(cb: CallbackQuery, config: Config, repo: Repo, actor: Actor | None) -> None:
@@ -347,7 +362,7 @@ async def admin_vpn(cb: CallbackQuery, config: Config, repo: Repo, actor: Actor 
         return
     period, view, rounded, since_boot = _parse_vpn_view(cb.data)
     text = await _vpn_report(repo, config, period, view=view, since_boot=since_boot)
-    await respond(cb, text, admin_vpn_kb(period, view, rounded=rounded))
+    await respond(cb, text, _uptime_kb(config, period, view, rounded=rounded))
 
 
 def _parse_vpn_wipe(data: str | None) -> tuple[str, str, bool]:
@@ -362,12 +377,14 @@ def _parse_vpn_wipe(data: str | None) -> tuple[str, str, bool]:
 
 
 @router.callback_query(F.data.startswith("advw:"))
-async def admin_vpn_wipe_ask(cb: CallbackQuery, repo: Repo, actor: Actor | None) -> None:
+async def admin_vpn_wipe_ask(cb: CallbackQuery, config: Config, repo: Repo, actor: Actor | None) -> None:
     if not await require_level(cb, actor, LEVEL_SUPERADMIN):
         return
+    if not config.vpn_monitor_enabled or repo.db.vpn_db is None:
+        await answer_callback(cb, "Мониторинг пинга выключен", show_alert=True)
+        return
     period, view, since_boot = _parse_vpn_wipe(cb.data)
-    row = await repo.vpn_fetchone("SELECT COUNT(*) AS n FROM vpn_latency_samples")
-    count = int(row["n"]) if row else 0
+    count = await repo.count_vpn_samples()
     boot = ":b" if since_boot else ""
     await respond(
         cb,
@@ -385,13 +402,13 @@ async def admin_vpn_wipe(cb: CallbackQuery, config: Config, repo: Repo, actor: A
     assert actor is not None
     period, view, since_boot = _parse_vpn_wipe(cb.data)
     vpn = repo.db.vpn_db
-    if vpn is None:
-        await answer_callback(cb, "Нет базы замеров пинга", show_alert=True)
+    if not config.vpn_monitor_enabled or vpn is None:
+        await answer_callback(cb, "Мониторинг пинга выключен", show_alert=True)
         return
     await vpn.wipe_samples()
     await audit(repo, actor, "vpn.wipe", entity_type="vpn")
     text = await _vpn_report(repo, config, period, view=view, since_boot=since_boot)
-    await respond(cb, text, admin_vpn_kb(period, view), notice="Замеры пинга удалены")
+    await respond(cb, text, _uptime_kb(config, period, view), notice="Замеры пинга удалены")
 
 
 @router.callback_query(F.data.startswith("adld:"))
@@ -430,7 +447,12 @@ async def admin_load_chart(cb: CallbackQuery, config: Config, repo: Repo, actor:
 async def admin_vpn_charts(cb: CallbackQuery, config: Config, repo: Repo, actor: Actor | None) -> None:
     if not await require_level(cb, actor, LEVEL_SUPERADMIN):
         return
+    if not config.vpn_monitor_enabled:
+        await answer_callback(cb, "Мониторинг пинга выключен", show_alert=True)
+        return
     period, availability, rounded, color_by_sub, since_boot = _parse_vpn_chart(cb.data)
+    if not config.use_proxy:
+        color_by_sub = False
     _period, start, end, title = await _vpn_window(repo, period, since_boot=since_boot)
     await answer_callback(cb, "Строю графики")
     if cb.message is None:
@@ -472,6 +494,9 @@ async def admin_vpn_charts(cb: CallbackQuery, config: Config, repo: Repo, actor:
 async def admin_vpn_log(cb: CallbackQuery, config: Config, repo: Repo, actor: Actor | None) -> None:
     if not await require_level(cb, actor, LEVEL_SUPERADMIN):
         return
+    if not config.vpn_monitor_enabled:
+        await answer_callback(cb, "Мониторинг пинга выключен", show_alert=True)
+        return
     period, since_boot = "24h", False
     if cb.data and cb.data.startswith("advl:"):
         parts = cb.data.split(":")
@@ -488,7 +513,9 @@ async def admin_vpn_log(cb: CallbackQuery, config: Config, repo: Repo, actor: Ac
         await answer_callback(cb, f"За {title} логов нет", show_alert=True)
         return
     text = format_vpn_log(payload, start_iso, end_iso, tz_name=config.timezone)
-    filename = f"vpn-{period}-{end.strftime('%Y%m%d-%H%M')}.txt"
+    prefix = "vpn" if config.use_proxy else "ping"
+    caption_prefix = "VPN-логи" if config.use_proxy else "Логи пинга"
+    filename = f"{prefix}-{period}-{end.strftime('%Y%m%d-%H%M')}.txt"
     await answer_callback(cb, "Отправляю файл")
     if cb.message is None:
         return
@@ -497,7 +524,7 @@ async def admin_vpn_log(cb: CallbackQuery, config: Config, repo: Repo, actor: Ac
         cb.message.answer_document,
         text_file(text, filename),
         name="vpn log",
-        caption=f"VPN-логи за {title} · {len(payload)} записей",
+        caption=f"{caption_prefix} за {title} · {len(payload)} записей",
     )
     if sent is None:
-        await respond(cb, "Не удалось отправить файл логов.", admin_vpn_kb(period))
+        await respond(cb, "Не удалось отправить файл логов.", _uptime_kb(config, period))

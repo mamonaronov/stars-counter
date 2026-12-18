@@ -18,8 +18,8 @@ Usage: $(basename "$0") [--skip-docker | --once | -o]
 
   deploy/$UNIT -> /etc/systemd/system/$UNIT
   docker compose up -d --build
-    with docker-compose.yml only, if TELEGRAM_PROXY_URL is empty
-    with docker-compose.proxy.yml too, if TELEGRAM_PROXY_URL is set
+    with docker-compose.yml only, when PROXY_MODE=direct (default)
+    with docker-compose.proxy.yml too, when PROXY_MODE=mihomo
       (external Docker network telegram-proxy; start mihomo-proxy first)
 
 Does not change .env. To update later: git pull --ff-only && ./deploy.sh
@@ -75,13 +75,19 @@ if [[ -z "$super_id" || "$super_id" == "123456789" ]]; then
   exit 1
 fi
 
-proxy_url="$(env_file_value TELEGRAM_PROXY_URL "$ROOT/.env")"
+proxy_mode="$(resolve_proxy_mode "$ROOT/.env")"
+proxy_url=""
 compose_extra=""
-if [[ -n "$proxy_url" ]]; then
+if [[ "$proxy_mode" == "mihomo" ]]; then
+  proxy_url="$(env_file_value TELEGRAM_PROXY_URL "$ROOT/.env")"
+  if [[ -z "$proxy_url" ]]; then
+    echo "error: PROXY_MODE=mihomo requires TELEGRAM_PROXY_URL in $ROOT/.env" >&2
+    exit 1
+  fi
   compose_extra=" -f docker-compose.yml -f docker-compose.proxy.yml"
-  echo "==> Telegram proxy: ${proxy_url}"
+  echo "==> Telegram proxy: mihomo (${proxy_url})"
 else
-  echo "==> Telegram proxy: direct (TELEGRAM_PROXY_URL empty)"
+  echo "==> Telegram proxy: direct (PROXY_MODE=direct)"
 fi
 
 echo "==> ensuring data/ and backups/"
@@ -98,7 +104,7 @@ compose_up() {
     if [[ -n "$restart_policy" ]]; then
       export BOT_RESTART_POLICY="$restart_policy"
     fi
-    if [[ -n "$proxy_url" ]]; then
+    if [[ "$proxy_mode" == "mihomo" ]]; then
       docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d --build
     else
       docker compose up -d --build
@@ -124,7 +130,7 @@ if [[ "$ONCE" -eq 0 ]]; then
   run_sudo systemctl enable "$UNIT"
 fi
 
-if [[ -n "$proxy_url" ]]; then
+if [[ "$proxy_mode" == "mihomo" ]]; then
   docker network create telegram-proxy 2>/dev/null || true
 fi
 

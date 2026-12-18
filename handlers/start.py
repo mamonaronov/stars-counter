@@ -83,7 +83,7 @@ async def cmd_menu(message: Message, state: FSMContext, repo: Repo, config: Conf
     await show_main(message, actor, config, repo, state)
 
 
-def help_text(actor: Actor | None) -> str:
+def help_text(actor: Actor | None, config: Config | None = None) -> str:
     level = actor.level if actor else 0
     parts = [
         "ℹ️ <b>Как пользоваться ботом</b>",
@@ -141,11 +141,12 @@ def help_text(actor: Actor | None) -> str:
             "• <b>Роли</b> — назначить/снять роль тем, кто ниже вас. Назначающий отмечающий назначает отмечающих. Главные роли можно передать.",
         ]
     if level >= LEVEL_ADMIN:
+        logs_target = "логи бота" if (config is not None and not config.use_proxy) else "логи бота и mihomo"
         parts += [
             "",
             "<b>Админу и выше</b>",
             "• <b>Статистика бота</b> — сколько человек писали боту и сколько из них верифицированы.",
-            "• <b>Логи контейнеров</b> — логи бота и mihomo: всё сохранённое, текущий, прошлый или позапрошлый запуск, либо с указанной даты до сейчас. "
+            f"• <b>Логи контейнеров</b> — {logs_target}: всё сохранённое, текущий, прошлый или позапрошлый запуск, либо с указанной даты до сейчас. "
             "Если журнал длиннее лимита Telegram, придёт несколько частей zip: сложите их в одну папку и откройте .zip.",
         ]
     if level >= LEVEL_CHIEF_ADMIN:
@@ -169,16 +170,16 @@ def help_text(actor: Actor | None) -> str:
 
 
 @router.message(Command("help"))
-async def cmd_help(message: Message, actor: Actor | None) -> None:
-    await message.answer(help_text(actor), reply_markup=back_kb())
+async def cmd_help(message: Message, actor: Actor | None, config: Config | None = None) -> None:
+    await message.answer(help_text(actor, config), reply_markup=back_kb())
 
 
 @router.callback_query(F.data == SEC_HELP)
-async def cb_help(cb: CallbackQuery, actor: Actor | None) -> None:
+async def cb_help(cb: CallbackQuery, actor: Actor | None, config: Config | None = None) -> None:
     await answer_callback(cb)
     from utils.telegram import safe_edit
 
-    await safe_edit(cb.message, help_text(actor), back_kb())
+    await safe_edit(cb.message, help_text(actor, config), back_kb())
 
 
 AUTHOR_TEXT = (

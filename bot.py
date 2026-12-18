@@ -151,10 +151,10 @@ async def run() -> None:
 
     setup_logging(config.log_level)
     mark_bot_started()
-    logger.info("Starting attendance bot")
+    logger.info("Starting attendance bot (proxy_mode=%s)", config.proxy_mode)
 
     try:
-        session = _bot_session(config.telegram_proxy_url)
+        session = _bot_session(config.effective_telegram_proxy_url)
     except ConfigError as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(1) from exc
@@ -210,7 +210,10 @@ async def run() -> None:
             pass
 
     logger.info("Waiting for Telegram API")
-    if not await _wait_until_telegram_ready(bot, runtime.stop, config.telegram_proxy_url) or runtime.stop.is_set():
+    if (
+        not await _wait_until_telegram_ready(bot, runtime.stop, config.effective_telegram_proxy_url)
+        or runtime.stop.is_set()
+    ):
         set_runtime(None)
         await graceful_shutdown(bot, db, scheduler, config, repo, notify=False)
         return
@@ -254,7 +257,7 @@ async def run() -> None:
             logger.exception("Startup notice failed")
 
     try:
-        await _start_polling_with_retry(dp, bot, runtime.stop, proxy_url=config.telegram_proxy_url)
+        await _start_polling_with_retry(dp, bot, runtime.stop, proxy_url=config.effective_telegram_proxy_url)
     finally:
         set_runtime(None)
         await graceful_shutdown(bot, db, scheduler, config, repo, notify=became_ready)

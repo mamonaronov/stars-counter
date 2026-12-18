@@ -143,22 +143,25 @@ def setup_scheduler(scheduler: AsyncIOScheduler, bot: Bot, repo: Repo, db: Datab
             misfire_grace_time=max(1, interval - 1),
             next_run_time=now_utc() + timedelta(seconds=interval),
         )
-        logger.info(
-            "VPN monitor enabled interval=%ss group=%s",
-            interval,
-            config.mihomo_proxy_group,
+        if config.use_proxy:
+            logger.info(
+                "VPN monitor enabled interval=%ss group=%s",
+                interval,
+                config.mihomo_proxy_group,
+            )
+        else:
+            logger.info("Telegram ping monitor enabled interval=%ss (direct)", interval)
+        scheduler.add_job(
+            vpn_retention_job,
+            "interval",
+            minutes=15,
+            id="vpn_retention",
+            replace_existing=True,
+            kwargs={"db": db},
+            max_instances=1,
+            coalesce=True,
+            next_run_time=now_utc() + _VPN_RETENTION_EVERY,
         )
-    scheduler.add_job(
-        vpn_retention_job,
-        "interval",
-        minutes=15,
-        id="vpn_retention",
-        replace_existing=True,
-        kwargs={"db": db},
-        max_instances=1,
-        coalesce=True,
-        next_run_time=now_utc() + _VPN_RETENTION_EVERY,
-    )
 
 
 async def backup_job(db: Database, bot: Bot, config: Config) -> None:

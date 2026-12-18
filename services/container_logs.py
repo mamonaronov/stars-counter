@@ -534,7 +534,11 @@ async def read_runtime_logs(
     client = engine or DockerEngine(config.docker_socket)
     await client.ensure()
     selected = query or LogQuery()
-    names = (config.bot_container_name, config.mihomo_container_name)
+    names = (
+        (config.bot_container_name, config.mihomo_container_name)
+        if config.use_proxy
+        else (config.bot_container_name,)
+    )
     files: list[ContainerLogFile] = []
     for name in names:
         files.extend(await _read_one(client, name, config.timezone, selected))

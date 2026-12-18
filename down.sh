@@ -14,8 +14,8 @@ usage() {
 Usage: $(basename "$0")
 
   docker compose stop
-    with docker-compose.yml only, if TELEGRAM_PROXY_URL is empty
-    with docker-compose.proxy.yml too, if TELEGRAM_PROXY_URL is set
+    with docker-compose.yml only, when PROXY_MODE=direct (default)
+    with docker-compose.proxy.yml too, when PROXY_MODE=mihomo
   if $UNIT is installed:
     systemctl disable --now $UNIT
     remove $UNIT_PATH
@@ -39,15 +39,15 @@ need_cmd() {
 
 need_cmd docker
 
-proxy_url=""
+proxy_mode="direct"
 if [[ -f "$ROOT/.env" ]]; then
-  proxy_url="$(env_file_value TELEGRAM_PROXY_URL "$ROOT/.env")"
+  proxy_mode="$(resolve_proxy_mode "$ROOT/.env")"
 fi
 
 echo "==> docker compose stop"
 (
   cd "$ROOT"
-  if [[ -n "$proxy_url" ]]; then
+  if [[ "$proxy_mode" == "mihomo" ]]; then
     docker compose -f docker-compose.yml -f docker-compose.proxy.yml stop
   else
     docker compose stop

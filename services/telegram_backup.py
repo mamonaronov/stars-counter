@@ -303,7 +303,7 @@ def _env_keys_from_example(example: Path) -> list[str]:
 def write_env_snapshot(dest: Path, example: Path | None = None) -> None:
     keys = _env_keys_from_example(example) if example else []
     if not keys:
-        keys = ["BOT_TOKEN", "SUPERADMIN_TELEGRAM_ID", "TIMEZONE", "DB_PATH", "BACKUP_PATH", "TELEGRAM_PROXY_URL"]
+        keys = ["BOT_TOKEN", "SUPERADMIN_TELEGRAM_ID", "TIMEZONE", "DB_PATH", "BACKUP_PATH", "PROXY_MODE", "TELEGRAM_PROXY_URL"]
     lines = ["# Snapshot of runtime environment", ""]
     seen: set[str] = set()
     for key in keys:

@@ -89,8 +89,9 @@ async def show_service(target: CallbackQuery | Message, repo: Repo, config: Conf
         f"Последний бэкап на диск: {format_dt_iso(last_backup, config.timezone)}",
         _backup_line(config, backup_chat, backup_title, last_tg),
         table_line,
-        await ping_status_line(repo, config),
     ]
+    if config.vpn_monitor_enabled:
+        lines.append(await ping_status_line(repo, config))
     b = InlineKeyboardBuilder()
     b.row(btn("🗄️ Аптайм", "ad:vpn"))
     b.row(btn("📦 Прислать бэкап сейчас", "srvb"))

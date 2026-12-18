@@ -12,7 +12,13 @@ from database.queries import Repo
 from services.roles import Actor
 
 
-def make_config(tmp_path: Path) -> Config:
+def make_config(
+    tmp_path: Path,
+    *,
+    proxy_mode: str = "mihomo",
+    vpn_monitor_enabled: bool = True,
+    telegram_proxy_url: str | None = None,
+) -> Config:
     return Config(
         bot_token="0:test",
         superadmin_id=1,
@@ -23,7 +29,9 @@ def make_config(tmp_path: Path) -> Config:
         backup_keep=3,
         telegram_backup_interval_minutes=0,
         log_level="WARNING",
-        telegram_proxy_url=None,
+        telegram_proxy_url=telegram_proxy_url,
+        proxy_mode=proxy_mode,
+        vpn_monitor_enabled=vpn_monitor_enabled,
     )
 
 
